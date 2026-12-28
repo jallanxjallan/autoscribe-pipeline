@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,8 +62,8 @@ def validate_input_record(record: dict) -> tuple[str, str]:
         raise EnqueueError("input baggage missing autoscribe_return")
 
     plan_id = routing.get("plan_id")
-    if not isinstance(plan_id, str) or not plan_id.startswith("pln_"):
-        raise EnqueueError("routing.plan_id must be a pln_ identity")
+    if not isinstance(plan_id, str) or not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", plan_id):
+        raise EnqueueError("routing.plan_id must be a canonical plan slug")
     return record_id, plan_id
 
 
