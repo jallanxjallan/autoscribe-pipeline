@@ -1,0 +1,91 @@
+#!/home/jeremy/Python3.13Env/bin/python
+"""Submit resolved NDJSON and receive results and sidecar handoff status."""
+import argparse
+from contextlib import ExitStack
+import io
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from threading import Thread
+
+SCHEMA = 'asc.standalone.v1'
+REMOTE = ('/usr/bin/sudo', '-n', '-u', 'autoscribe-standalone', '--', '/usr/bin/python3.12',
+          '-I', '-S', '-B', '/opt/autoscribe/standalone/current/bridge.py')
+
+
+def upload(pipe, inputs):
+    try:
+        with io.BufferedWriter(pipe) as target:
+            for item in inputs:
+                shutil.copyfileobj(item, target)
+    except OSError:
+        return
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='operation', required=True)
+    job = commands.add_parser('submit')
+    job.add_argument('data')
+    job.add_argument('plans')
+    for action in ('inspect', 'extend'):
+        commands.add_parser(action).add_argument('job_id')
+    commands.add_parser('capabilities')
+    args = parser.parse_args()
+    operation = args.operation
+    job_id = getattr(args, 'job_id', None)
+    if job_id and not re.fullmatch(r'[0-7][0-9A-HJKMNP-TV-Z]{25}', job_id):
+        parser.error('expected a canonical ULID')
+    stack = ExitStack()
+    confirmed = None
+    issued = False
+    try:
+        with stack:
+            if operation == 'submit':
+                if args.data == args.plans == '-':
+                    parser.error('use standard input for at most one stream')
+                inputs = [sys.stdin.buffer if name == '-' else stack.enter_context(Path(name).open('rb'))
+                          for name in (args.data, args.plans)]
+            else:
+                control = dict(type='control', schema=SCHEMA, operation=operation)
+                if job_id:
+                    control['job_id'] = job_id
+                inputs = [io.BytesIO((json.dumps(control) + '\n').encode())]
+            command = ['/usr/bin/ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectionAttempts=1', 'biznet', *REMOTE]
+            with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as child:
+                issued = True
+                Thread(target=upload, args=(child.stdin, inputs), daemon=True).start()
+                try:
+                    for raw in io.BufferedReader(child.stdout):
+                        record = json.loads(raw)
+                        job_id = record.get('job_id') or job_id
+                        sys.stdout.buffer.write(raw)
+                        sys.stdout.buffer.flush()
+                        if record['type'] in ('error', 'terminal'):
+                            confirmed = record['outcome']
+                            break
+                finally:
+                    if child.poll() is None:
+                        child.terminate()
+                        try:
+                            child.wait(timeout=2)
+                        except subprocess.TimeoutExpired:
+                            child.kill()
+                if confirmed is not None:
+                    return 0 if confirmed == 'succeeded' else 1
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    except KeyboardInterrupt:
+        if confirmed is not None:
+            return 0 if confirmed == 'succeeded' else 1
+    print(json.dumps(dict(type='error', component='asc-standalone', operation=operation, job_id=job_id,
+                          error='acknowledgement_lost' if issued else 'local_input_unavailable',
+                          outcome='unknown' if issued else 'failed', last_confirmed='none')))
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

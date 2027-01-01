@@ -1,0 +1,23 @@
+[Unit]
+Description=Private Redis for standalone AutoScribe
+
+[Service]
+Type=notify
+User=autoscribe-standalone
+Group=autoscribe-standalone
+RuntimeDirectory=autoscribe-standalone-redis
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/redis-server /etc/autoscribe-standalone/redis.conf --supervised systemd --daemonize no
+Restart=no
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

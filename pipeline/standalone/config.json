@@ -1,0 +1,8 @@
+{
+  "sidecar_routes": {"research": "research/yogyakarta"},
+  "emitter_webhook_url": null,
+  "openai_models": [],
+  "max_concurrent_jobs": 4,
+  "max_concurrent_records": 16,
+  "max_concurrent_llm_calls": 8
+}
